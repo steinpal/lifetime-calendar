@@ -66,7 +66,16 @@ def tap_node(node):
     run_adb("shell", "input", "tap", str(x), str(y))
     time.sleep(2)
 
+# Find an interface element by its text or description
+def find_element(root, label):
+    for node in root.iter("node"):
+        if (
+            node.get("text") == label
+            or node.get("content-desc") == label
+        ):
+            return node
 
+    raise RuntimeError(f"Could not find element: {label}")
 
 # Navigate to the next calendar date
 def select_next_date():
@@ -168,6 +177,53 @@ def classify_class(name):
 
     return None
 
+# Switch clubs using a saved filter favorite
+def select_club(favorite):
+
+    print(f"\nSelecting club favorite: {favorite}")
+
+    # Open the filters menu
+    root = capture_screen()
+    filters = find_element(root, "Filters")
+    tap_node(filters)
+
+    # Open the Favorites tab
+    root = capture_screen()
+    favorites = find_element(root, "Favorites")
+    tap_node(favorites)
+
+    # Select the requested saved favorite
+    root = capture_screen()
+    target = find_element(root, favorite)
+    tap_node(target)
+
+    # Allow the schedule to refresh
+    time.sleep(5)
+
+    print(f"Requested favorite: {favorite}")
+
+# Verify that the displayed classes belong to the correct club
+def verify_club(expected_club):
+
+    for attempt in range(5):
+
+        root = capture_screen()
+        classes = extract_classes(root)
+
+        if classes and all(
+            instructor.endswith(" • " + expected_club)
+            for _, _, _, instructor in classes
+        ):
+            print(f"Confirmed club: {expected_club}")
+            return
+
+        print(f"Waiting for club refresh ({attempt + 1}/5)")
+        time.sleep(3)
+
+    raise RuntimeError(
+        f"Could not verify club: {expected_club}"
+    )
+
 # Extract an entire day's schedule
 def extract_day():
     all_classes = set()
@@ -250,6 +306,7 @@ def extract_day():
 
 
 # MAIN PROGRAM
+
 DAYS_TO_COLLECT = 3
 
 schedule = []
