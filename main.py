@@ -4,12 +4,20 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 import re
 import time
+import json
 
 # CONFIGURATION
 adb = Path.home() / "AppData/Local/Android/Sdk/platform-tools/adb.exe"
 
-MAX_SCROLLS = 40
-SCROLL_DELAY = 1.5
+# Load configuration from JSON file
+config_path = Path(__file__).parent / "config.json"
+
+with open(config_path, encoding="utf-8") as file:
+    config = json.load(file)
+
+MAX_SCROLLS = config["max_scrolls"]
+SCROLL_DELAY = config["scroll_delay"]
+CLASS_FILTERS = config["class_filters"]
 
 
 # Execute an ADB command
@@ -67,6 +75,18 @@ def scroll_down():
     )
     time.sleep(SCROLL_DELAY)
 
+# Identify the category of a fitness class
+def classify_class(name):
+    name = name.upper()
+
+    for category, keywords in CLASS_FILTERS.items():
+        for keyword in keywords:
+            pattern = r"\b" + re.escape(keyword.upper()) + r"\b"
+
+            if re.search(pattern, name):
+                return category
+
+    return None
 
 # MAIN PROGRAM
 all_classes = set()
@@ -127,10 +147,43 @@ sorted_classes = sorted(
 
 
 # Display the complete results
-print(f"\nCollected {len(sorted_classes)} unique classes:\n")
+# Filter classes using our configuration
+filtered_classes = []
 
 for fitness_class in sorted_classes:
     start_time, duration, name, instructor = fitness_class
 
+    category = classify_class(name)
+
+    if category is not None:
+        filtered_classes.append(
+            (start_time, duration, name, instructor, category)
+        )
+
+
+# Display the filtered results
+print(f"\nTotal classes: {len(sorted_classes)}")
+print(f"Matching classes: {len(filtered_classes)}")
+print(f"Excluded classes: {len(sorted_classes) - len(filtered_classes)}")
+
+print("\nYOUR FILTERED SCHEDULE\n")
+
+for fitness_class in filtered_classes:
+    start_time, duration, name, instructor, category = fitness_class
+
     print(f"{start_time} | {name}")
     print(f"  {duration} | {instructor}")
+    print(f"  Category: {category}")
+    print("-" * 40)
+
+
+# Display category totals
+print("\nCATEGORY SUMMARY\n")
+
+for category in CLASS_FILTERS:
+    count = sum(
+        1 for fitness_class in filtered_classes
+        if fitness_class[4] == category
+    )
+
+    print(f"{category}: {count}")

@@ -1,0 +1,48 @@
+{
+    "clubs": [
+        {
+            "name": "Edina at Southdale",
+            "favorite": "Calendar Edina",
+            "filename": "edina.ics"
+        },
+        {
+            "name": "St. Louis Park",
+            "favorite": "Calendar SLP",
+            "filename": "slp.ics"
+        }
+    ],
+    "class_filters": {
+        "GTX": [
+            "GTX"
+        ],
+        "Alpha Strength": [
+            "ALPHA STRENGTH"
+        ],
+        "Alpha Conditioning": [
+            "ALPHA CONDITIONING"
+        ],
+        "Ultra Fit": [
+            "ULTRA FIT",
+            "ULTRAFIT"
+        ],
+        "Cycle": [
+            "CYCLE",
+            "AMP",
+            "PWR",
+            "EDG"
+        ],
+        "Yoga": [
+            "YOGA",
+            "VINYASA",
+            "ROOT HATHA",
+            "WARRIOR SCULPT",
+            "SURRENDER YIN",
+            "FIRE"
+        ]
+    },
+    "timezone": "America/Chicago",
+    "show_as": "free",
+    "reminders": false,
+    "max_scrolls": 40,
+    "scroll_delay": 1.5
+}
