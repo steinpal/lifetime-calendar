@@ -3,12 +3,16 @@ import subprocess
 import xml.etree.ElementTree as ET
 from pathlib import Path
 import re
+import time
 
-# Locate the ADB executable
+# CONFIGURATION
 adb = Path.home() / "AppData/Local/Android/Sdk/platform-tools/adb.exe"
 
+MAX_SCROLLS = 40
+SCROLL_DELAY = 1.5
 
-# Function to execute ADB commands
+
+# Execute an ADB command
 def run_adb(*args):
     result = subprocess.run(
         [str(adb), *args],
@@ -20,49 +24,113 @@ def run_adb(*args):
     return result.stdout
 
 
-# Capture the current Android screen as XML
-print("Capturing screen...")
-run_adb("shell", "uiautomator", "dump", "/sdcard/window.xml")
+# Capture the current screen
+def capture_screen():
+    run_adb("shell", "uiautomator", "dump", "/sdcard/window.xml")
+    xml_data = run_adb("shell", "cat", "/sdcard/window.xml")
+    return ET.fromstring(xml_data)
 
 
-# Retrieve the XML from the emulator
-print("Retrieving XML...")
-xml_data = run_adb("shell", "cat", "/sdcard/window.xml")
+# Extract visible classes
+def extract_classes(root):
+    classes = []
+
+    for node in root.iter("node"):
+        texts = [
+            child.get("text")
+            for child in node
+            if child.get("text")
+        ]
+
+        if len(texts) >= 4 and re.fullmatch(
+            r"\d{1,2}:\d{2} [AP]M", texts[0]
+        ):
+            fitness_class = (
+                texts[0],
+                texts[1],
+                texts[2],
+                texts[3]
+            )
+
+            classes.append(fitness_class)
+
+    return classes
 
 
-# Convert the XML into a searchable structure
-root = ET.fromstring(xml_data)
+# Scroll down the schedule
+def scroll_down():
+    run_adb(
+        "shell", "input", "swipe",
+        "540", "1850",
+        "540", "1100",
+        "600"
+    )
+    time.sleep(SCROLL_DELAY)
 
 
-# Find visible fitness classes
-classes = []
+# MAIN PROGRAM
+all_classes = set()
+previous_screen = None
+unchanged_count = 0
 
-for node in root.iter("node"):
-    texts = [
-        child.get("text")
-        for child in node
-        if child.get("text")
-    ]
+print("Starting schedule extraction...\n")
 
-    if len(texts) >= 4 and re.fullmatch(
-        r"\d{1,2}:\d{2} [AP]M", texts[0]
-    ):
-        fitness_class = {
-            "time": texts[0],
-            "duration": texts[1],
-            "name": texts[2],
-            "instructor": texts[3]
-        }
+for i in range(MAX_SCROLLS + 1):
 
-        classes.append(fitness_class)
+    root = capture_screen()
+    visible_classes = extract_classes(root)
+
+    if not visible_classes:
+        raise RuntimeError("No visible classes found.")
+
+    previous_total = len(all_classes)
+    all_classes.update(visible_classes)
+    new_classes = len(all_classes) - previous_total
+
+    print(
+        f"Capture {i + 1}: "
+        f"{len(visible_classes)} visible, "
+        f"{new_classes} new, "
+        f"{len(all_classes)} total"
+    )
+
+    # Detect an unchanged screen
+    if visible_classes == previous_screen:
+        unchanged_count += 1
+    else:
+        unchanged_count = 0
+
+    if unchanged_count >= 2:
+        print("\nLikely end of schedule reached.")
+        break
+
+    previous_screen = visible_classes
+
+    if i < MAX_SCROLLS:
+        scroll_down()
+
+else:
+    print("\nWARNING: Scroll limit reached. Schedule may be incomplete.")
 
 
-# Display the results
-print(f"\nFound {len(classes)} visible classes:\n")
+# Sort classes chronologically
+from datetime import datetime
 
-for fitness_class in classes:
-    print(fitness_class["time"])
-    print(fitness_class["name"])
-    print(fitness_class["duration"])
-    print(fitness_class["instructor"])
-    print("-" * 40)
+sorted_classes = sorted(
+    all_classes,
+    key=lambda c: (
+        datetime.strptime(c[0], "%I:%M %p"),
+        c[2],
+        c[3]
+    )
+)
+
+
+# Display the complete results
+print(f"\nCollected {len(sorted_classes)} unique classes:\n")
+
+for fitness_class in sorted_classes:
+    start_time, duration, name, instructor = fitness_class
+
+    print(f"{start_time} | {name}")
+    print(f"  {duration} | {instructor}")
