@@ -1,0 +1,15 @@
+# Private database and local data
+data/
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
+
+# Python generated files
+__pycache__/
+*.pyc
+
+# Authentication and secrets
+.env
+credentials.json
+token.json
