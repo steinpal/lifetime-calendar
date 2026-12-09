@@ -33,11 +33,42 @@ def run_adb(*args):
     return result.stdout
 
 
-# Capture the current screen
+# Capture the current screen with automatic retries
 def capture_screen():
-    run_adb("shell", "uiautomator", "dump", "/sdcard/window.xml")
-    xml_data = run_adb("shell", "cat", "/sdcard/window.xml")
-    return ET.fromstring(xml_data)
+
+    max_attempts = 5
+
+    for attempt in range(max_attempts):
+
+        try:
+
+            run_adb(
+                "shell", "uiautomator", "dump",
+                "/sdcard/window.xml"
+            )
+
+            xml_data = run_adb(
+                "shell", "cat", "/sdcard/window.xml"
+            )
+
+            return ET.fromstring(xml_data)
+
+        except (subprocess.CalledProcessError, ET.ParseError) as error:
+
+            print(
+                f"WARNING: Screen capture failed "
+                f"({attempt + 1}/{max_attempts})"
+            )
+
+            if isinstance(error, subprocess.CalledProcessError):
+                print(f"ADB error: {error.stderr}")
+
+            if attempt == max_attempts - 1:
+                raise RuntimeError(
+                    "Screen capture failed after 5 attempts."
+                ) from error
+
+            time.sleep(3)
 
 # Identify the currently selected date
 def get_selected_date(root):
@@ -300,6 +331,46 @@ def select_today():
 
     print(f"Confirmed today's date: {actual_date}")
 
+# Recover from an accidentally opened class
+def capture_schedule(expected_date):
+
+    root = capture_screen()
+
+    try:
+        actual_date = get_selected_date(root)
+
+    except RuntimeError:
+
+        # Check whether we opened a class detail page
+        is_class_detail = any(
+            "Reserve a Spot" in node.get("text", "")
+            or "Reserve a Spot" in node.get("content-desc", "")
+            or node.get("text") == "What to Expect"
+            for node in root.iter("node")
+        )
+
+        if not is_class_detail:
+            raise RuntimeError(
+                "Unexpected screen. Cannot safely recover."
+            )
+
+        print("WARNING: Accidentally opened class details.")
+        print("Attempting recovery...")
+
+        run_adb("shell", "input", "keyevent", "4")
+
+        time.sleep(3)
+
+        root = capture_screen()
+        actual_date = get_selected_date(root)
+
+        print("Returned to schedule.")
+
+    if actual_date != expected_date:
+        raise RuntimeError("Unexpected date change.")
+
+    return root
+
 # Extract an entire day's schedule
 def extract_day():
     all_classes = set()
@@ -312,11 +383,7 @@ def extract_day():
 
     for i in range(MAX_SCROLLS + 1):
 
-        root = capture_screen()
-
-        # Verify that we are still on the correct date
-        if get_selected_date(root) != expected_date:
-            raise RuntimeError("Unexpected date change.")
+        root = capture_schedule(expected_date)
 
         visible_classes = extract_classes(root)
 
@@ -383,37 +450,58 @@ def extract_day():
 
 # MAIN PROGRAM
 
-DAYS_TO_COLLECT = 3
+DAYS_TO_COLLECT = 1
 
-schedule = []
+all_schedules = {}
 
-for day in range(DAYS_TO_COLLECT):
+for club in config["clubs"]:
 
-    print(f"\nDAY {day + 1} OF {DAYS_TO_COLLECT}")
-    print("=" * 40)
+    club_name = club["name"]
 
-    daily_classes = extract_day()
-    schedule.extend(daily_classes)
+    print("\n" + "=" * 50)
+    print(f"PROCESSING CLUB: {club_name}")
+    print("=" * 50)
 
-    if day < DAYS_TO_COLLECT - 1:
-        select_next_date()
+    # Select and verify the club and starting date
+    select_club(club["favorite"])
+    select_today()
+    verify_club(club_name)
 
+    schedule = []
 
-# Display the combined schedule
-print("\nCOMBINED SCHEDULE")
-print("=" * 40)
+    # Collect each day's classes
+    for day in range(DAYS_TO_COLLECT):
 
-current_date = None
+        print(f"\nDAY {day + 1} OF {DAYS_TO_COLLECT}")
 
-for fitness_class in schedule:
+        daily_classes = extract_day()
+        schedule.extend(daily_classes)
 
-    if fitness_class["date"] != current_date:
-        current_date = fitness_class["date"]
-        print(f"\n{current_date}\n")
+        if day < DAYS_TO_COLLECT - 1:
+            select_next_date()
 
-    print(
-        f'{fitness_class["time"]} | '
-        f'{fitness_class["name"]}'
-    )
+    # Store the completed club schedule
+    all_schedules[club_name] = schedule
 
-print(f"\nTotal matching classes: {len(schedule)}")
+# Display results
+print("\n" + "=" * 50)
+print("EXTRACTION SUMMARY")
+print("=" * 50)
+
+for club_name, schedule in all_schedules.items():
+
+    print(f"\n{club_name}")
+    print(f"Total matching classes: {len(schedule)}")
+
+    current_date = None
+
+    for fitness_class in schedule:
+
+        if fitness_class["date"] != current_date:
+            current_date = fitness_class["date"]
+            print(f"\n{current_date}")
+
+        print(
+            f'{fitness_class["time"]} | '
+            f'{fitness_class["name"]}'
+        )
