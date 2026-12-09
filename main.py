@@ -67,7 +67,8 @@ def tap_node(node):
     time.sleep(2)
 
 
-# Navigate to the next visible date
+
+# Navigate to the next calendar date
 def select_next_date():
     root = capture_screen()
 
@@ -79,9 +80,27 @@ def select_next_date():
     for i, node in enumerate(dates):
         if node.get("selected") == "true":
 
+            # If Saturday, advance to the next week
             if i + 1 >= len(dates):
-                raise RuntimeError("Next date is outside visible week.")
 
+                print("End of week. Advancing calendar...")
+
+                run_adb(
+                    "shell", "input", "swipe",
+                    "950", "520", "130", "520", "600"
+                )
+
+                time.sleep(3)
+
+                actual = get_selected_date(capture_screen())
+
+                if not actual.startswith("SUNDAY"):
+                    raise RuntimeError("Week navigation failed.")
+
+                print(f"Confirmed selected date: {actual}")
+                return
+
+            # Otherwise, select the next visible date
             next_date = dates[i + 1]
             target = next_date.get("content-desc")
 
@@ -98,6 +117,7 @@ def select_next_date():
             return
 
     raise RuntimeError("Could not locate current date.")
+
 
 # Extract visible classes
 def extract_classes(root):
