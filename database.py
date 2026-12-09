@@ -411,7 +411,12 @@ def sync_class(club_name, fitness_class):
 
                 if old_value != new_value:
                     changes[field] = (old_value, new_value)
-
+            # Detect a missing or cancelled class reappearing
+            if existing["schedule_status"] != "ACTIVE":
+                changes["schedule_status"] = (
+                    existing["schedule_status"],
+                    "ACTIVE"
+                )
             # Increment revision only if something changed
             if changes:
                 revision += 1
@@ -457,11 +462,12 @@ def sync_class(club_name, fitness_class):
                     class_id
                 ))
 
-            # Update the last observed timestamp regardless
-            # of whether anything changed
+            # Update observation timestamp and restore active status
             conn.execute("""
                 UPDATE classes
-                SET last_seen = ?
+                SET last_seen = ?,
+                    schedule_status = 'ACTIVE',
+                    missing_count = 0
                 WHERE class_id = ?
             """, (
                 timestamp,
@@ -483,6 +489,128 @@ def sync_class(club_name, fitness_class):
             ))
 
         return class_id
+
+    finally:
+        conn.close()
+
+def find_missing_classes(
+    club_name,
+    target_date,
+    observed_class_ids,
+    cutoff_time
+):
+    """Identify future classes absent from an extraction."""
+
+    conn = get_connection()
+
+    try:
+        records = conn.execute("""
+            SELECT classes.*
+            FROM classes
+            JOIN clubs
+                ON classes.club_id = clubs.club_id
+            WHERE clubs.name = ?
+                AND class_date = ?
+                AND start_time > ?
+                AND schedule_status IN ('ACTIVE', 'MISSING')
+        """, (
+            club_name,
+            target_date,
+            cutoff_time
+        )).fetchall()
+
+        observed_ids = set(observed_class_ids)
+
+        missing_classes = [
+            record
+            for record in records
+            if record["class_id"] not in observed_ids
+        ]
+
+        return missing_classes
+
+    finally:
+        conn.close()
+
+def reconcile_missing_classes(
+    club_name,
+    target_date,
+    observed_class_ids,
+    cutoff_time
+):
+    """Update missing classes after a successful extraction."""
+
+    missing_classes = find_missing_classes(
+        club_name,
+        target_date,
+        observed_class_ids,
+        cutoff_time
+    )
+
+    conn = get_connection()
+    timestamp = utc_now()
+
+    missing_count = 0
+    cancelled_count = 0
+
+    try:
+        with conn:
+            for record in missing_classes:
+
+                class_id = record["class_id"]
+                old_status = record["schedule_status"]
+                new_count = record["missing_count"] + 1
+
+                # Require two observations before cancellation
+                if new_count >= 2:
+                    new_status = "CANCELLED"
+                    cancelled_count += 1
+                else:
+                    new_status = "MISSING"
+                    missing_count += 1
+
+                revision = record["revision"] + 1
+
+                # Update the class record
+                conn.execute("""
+                    UPDATE classes
+                    SET schedule_status = ?,
+                        missing_count = ?,
+                        revision = ?,
+                        last_modified = ?
+                    WHERE class_id = ?
+                """, (
+                    new_status,
+                    new_count,
+                    revision,
+                    timestamp,
+                    class_id
+                ))
+
+                # Record the status transition
+                conn.execute("""
+                    INSERT INTO class_changes (
+                        class_id,
+                        changed_at,
+                        revision,
+                        field_name,
+                        old_value,
+                        new_value
+                    )
+                    VALUES (?, ?, ?, ?, ?, ?)
+                """, (
+                    class_id,
+                    timestamp,
+                    revision,
+                    "schedule_status",
+                    old_status,
+                    new_status
+                ))
+
+        return {
+            "missing": missing_count,
+            "cancelled": cancelled_count
+        }
 
     finally:
         conn.close()

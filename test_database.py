@@ -189,3 +189,153 @@ with TemporaryDirectory() as temp_dir:
 
     finally:
         conn.close()
+
+        # Test missing-class identification
+        print("\nTEST: Missing-class identification")
+
+        # Class is present in the latest extraction
+        missing = database.find_missing_classes(
+            club_name,
+            "2026-12-15",
+            [original_id],
+            ""
+        )
+
+        assert len(missing) == 0
+        print("Observed class excluded: PASS")
+
+        # Class is absent from the latest extraction
+        missing = database.find_missing_classes(
+            club_name,
+            "2026-12-15",
+            [],
+            ""
+        )
+
+        assert len(missing) == 1
+        assert missing[0]["class_id"] == original_id
+        print("Missing class identified: PASS")
+
+        # Class has already started
+        missing = database.find_missing_classes(
+            club_name,
+            "2026-12-15",
+            [],
+            "18:00"
+        )
+
+        assert len(missing) == 0
+        print("Past class excluded: PASS")
+
+        # Extraction is for a different club
+        missing = database.find_missing_classes(
+            "St. Louis Park",
+            "2026-12-15",
+            [],
+            ""
+        )
+
+        assert len(missing) == 0
+        print("Different club excluded: PASS")
+
+        # Extraction is for a different date
+        missing = database.find_missing_classes(
+            club_name,
+            "2026-12-16",
+            [],
+            ""
+        )
+
+        assert len(missing) == 0
+        print("Different date excluded: PASS")
+
+        print("\nAll missing-class tests passed.")
+
+        # Test cancellation reconciliation
+        print("\nTEST: Cancellation lifecycle")
+
+        scenarios = [
+            ("First absence", "MISSING", 1, 5, 1, 0),
+            ("Second absence", "CANCELLED", 2, 6, 0, 1),
+            ("Third absence", "CANCELLED", 2, 6, 0, 0)
+        ]
+
+        for (
+            description,
+            expected_status,
+            expected_missing_count,
+            expected_revision,
+            expected_missing,
+            expected_cancelled
+        ) in scenarios:
+
+            print(f"\n{description}")
+
+            result = database.reconcile_missing_classes(
+                club_name,
+                "2026-12-15",
+                [],
+                ""
+            )
+
+            assert result["missing"] == expected_missing
+            assert result["cancelled"] == expected_cancelled
+
+            conn = database.get_connection()
+
+            try:
+                record = conn.execute("""
+                    SELECT *
+                    FROM classes
+                    WHERE class_id = ?
+                """, (original_id,)).fetchone()
+
+                assert record["schedule_status"] == expected_status
+                assert record["missing_count"] == expected_missing_count
+                assert record["revision"] == expected_revision
+                assert record["first_seen"] == original_first_seen
+
+                print(f'Status: {record["schedule_status"]}')
+                print(f'Missing count: {record["missing_count"]}')
+                print(f'Revision: {record["revision"]}')
+                print("PASS")
+
+            finally:
+                conn.close()
+
+        print("\nAll cancellation tests passed.")
+
+        # Test class reactivation
+        print("\nTEST: Class reactivation")
+
+        class_id = database.sync_class(
+            club_name,
+            test_class
+        )
+
+        conn = database.get_connection()
+
+        try:
+            record = conn.execute("""
+                SELECT *
+                FROM classes
+                WHERE class_id = ?
+            """, (class_id,)).fetchone()
+
+            assert class_id == original_id
+            assert record["first_seen"] == original_first_seen
+            assert record["schedule_status"] == "ACTIVE"
+            assert record["missing_count"] == 0
+            assert record["revision"] == 7
+
+            print("Original class ID preserved.")
+            print("Born-on timestamp preserved.")
+            print("Schedule status restored to ACTIVE.")
+            print("Missing counter reset to zero.")
+            print("Revision incremented to 7.")
+            print("PASS")
+
+        finally:
+            conn.close()
+
+        print("\nAll reactivation tests passed.")
