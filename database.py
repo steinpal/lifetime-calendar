@@ -1,6 +1,7 @@
 import sqlite3
 import json
 from pathlib import Path
+from datetime import datetime, timezone
 
 # Define the database location
 PROJECT_DIR = Path(__file__).parent
@@ -253,6 +254,235 @@ def sync_clubs():
 
         for row in rows:
             print(f'{row["club_id"]}: {row["name"]}')
+
+    finally:
+        conn.close()
+
+def utc_now():
+    """Return the current UTC timestamp."""
+    return datetime.now(timezone.utc).isoformat(
+        timespec="microseconds"
+    )
+
+def insert_class(club_name, fitness_class):
+    """Insert a new class and its initial history."""
+
+    conn = get_connection()
+    timestamp = utc_now()
+
+    try:
+        with conn:
+            # Look up the club's internal ID
+            club = conn.execute("""
+                SELECT club_id
+                FROM clubs
+                WHERE name = ?
+            """, (club_name,)).fetchone()
+
+            if club is None:
+                raise ValueError(f"Unknown club: {club_name}")
+
+            # Create the class record
+            cursor = conn.execute("""
+                INSERT INTO classes (
+                    club_id,
+                    class_date,
+                    start_time,
+                    duration_minutes,
+                    name,
+                    category,
+                    instructor,
+                    reservation_status,
+                    first_seen,
+                    last_seen,
+                    last_modified
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """, (
+                club["club_id"],
+                fitness_class["date"],
+                fitness_class["time"],
+                fitness_class["duration_minutes"],
+                fitness_class["name"],
+                fitness_class["category"],
+                fitness_class["instructor"],
+                fitness_class["reservation_status"],
+                timestamp,
+                timestamp,
+                timestamp
+            ))
+
+            class_id = cursor.lastrowid
+
+            # Record the initial availability observation
+            conn.execute("""
+                INSERT INTO availability (
+                    class_id,
+                    observed_at,
+                    reservation_status
+                )
+                VALUES (?, ?, ?)
+            """, (
+                class_id,
+                timestamp,
+                fitness_class["reservation_status"]
+            ))
+
+            # Create the initial changelog entry
+            conn.execute("""
+                INSERT INTO class_changes (
+                    class_id,
+                    changed_at,
+                    revision,
+                    field_name,
+                    old_value,
+                    new_value
+                )
+                VALUES (?, ?, ?, ?, ?, ?)
+            """, (
+                class_id,
+                timestamp,
+                0,
+                "record",
+                None,
+                "CREATED"
+            ))
+
+        return class_id
+
+    finally:
+        conn.close()
+
+def sync_class(club_name, fitness_class):
+    """Insert a new class or synchronize an existing one."""
+
+    conn = get_connection()
+    timestamp = utc_now()
+
+    try:
+        with conn:
+            # Find the existing class using its unique identity
+            existing = conn.execute("""
+                SELECT classes.*
+                FROM classes
+                JOIN clubs
+                    ON classes.club_id = clubs.club_id
+                WHERE clubs.name = ?
+                    AND class_date = ?
+                    AND start_time = ?
+                    AND classes.name = ?
+            """, (
+                club_name,
+                fitness_class["date"],
+                fitness_class["time"],
+                fitness_class["name"]
+            )).fetchone()
+
+            # If the class is new, use our insertion function
+            if existing is None:
+                return insert_class(club_name, fitness_class)
+
+            class_id = existing["class_id"]
+            revision = existing["revision"]
+
+            # Define fields that can change
+            tracked_fields = [
+                "duration_minutes",
+                "category",
+                "instructor",
+                "reservation_status"
+            ]
+            # Preserve the actual observed reservation status
+            observed_status = fitness_class["reservation_status"]
+
+            # Copy incoming data to avoid modifying the caller's dictionary
+            fitness_class = fitness_class.copy()
+
+            # Preserve the last known status if availability is unknown
+            if observed_status == "UNKNOWN":
+                fitness_class["reservation_status"] = existing["reservation_status"]
+
+            changes = {}
+
+            # Compare incoming values against stored values
+            for field in tracked_fields:
+                old_value = existing[field]
+                new_value = fitness_class[field]
+
+                if old_value != new_value:
+                    changes[field] = (old_value, new_value)
+
+            # Increment revision only if something changed
+            if changes:
+                revision += 1
+
+                for field, values in changes.items():
+                    old_value, new_value = values
+
+                    conn.execute("""
+                        INSERT INTO class_changes (
+                            class_id,
+                            changed_at,
+                            revision,
+                            field_name,
+                            old_value,
+                            new_value
+                        )
+                        VALUES (?, ?, ?, ?, ?, ?)
+                    """, (
+                        class_id,
+                        timestamp,
+                        revision,
+                        field,
+                        old_value,
+                        new_value
+                    ))
+
+                conn.execute("""
+                    UPDATE classes
+                    SET duration_minutes = ?,
+                        category = ?,
+                        instructor = ?,
+                        reservation_status = ?,
+                        last_modified = ?,
+                        revision = ?
+                    WHERE class_id = ?
+                """, (
+                    fitness_class["duration_minutes"],
+                    fitness_class["category"],
+                    fitness_class["instructor"],
+                    fitness_class["reservation_status"],
+                    timestamp,
+                    revision,
+                    class_id
+                ))
+
+            # Update the last observed timestamp regardless
+            # of whether anything changed
+            conn.execute("""
+                UPDATE classes
+                SET last_seen = ?
+                WHERE class_id = ?
+            """, (
+                timestamp,
+                class_id
+            ))
+
+            # Record every availability observation
+            conn.execute("""
+                INSERT INTO availability (
+                    class_id,
+                    observed_at,
+                    reservation_status
+                )
+                VALUES (?, ?, ?)
+            """, (
+                class_id,
+                timestamp,
+                observed_status
+            ))
+
+        return class_id
 
     finally:
         conn.close()
