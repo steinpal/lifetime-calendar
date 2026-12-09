@@ -224,6 +224,23 @@ def verify_club(expected_club):
         f"Could not verify club: {expected_club}"
     )
 
+# Return to today's schedule
+def select_today():
+
+    print("\nReturning to today's schedule...")
+
+    root = capture_screen()
+
+    today_button = find_element(
+        root, "Jump to today's schedule"
+    )
+
+    tap_node(today_button)
+
+    actual = get_selected_date(capture_screen())
+
+    print(f"Selected date: {actual}")
+
 # Extract an entire day's schedule
 def extract_day():
     all_classes = set()
