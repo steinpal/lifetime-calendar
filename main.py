@@ -5,6 +5,7 @@ from pathlib import Path
 import re
 import time
 import json
+from datetime import datetime, date, timedelta
 
 # CONFIGURATION
 adb = Path.home() / "AppData/Local/Android/Sdk/platform-tools/adb.exe"
@@ -51,6 +52,43 @@ def get_selected_date(root):
 
     raise RuntimeError("Could not identify selected date.")
 
+# Convert an Android date description into a Python date
+def parse_schedule_date(description):
+
+    # Remove the weekday
+    date_text = description.split(", ", 1)[1]
+
+    # Remove ordinal suffixes (ST, ND, RD, TH)
+    date_text = re.sub(
+        r"(\d+)(ST|ND|RD|TH)\b",
+        r"\1",
+        date_text
+    )
+
+    today = date.today()
+
+    # Consider adjacent years to handle December/January
+    candidates = []
+
+    for year in range(today.year - 1, today.year + 2):
+
+        try:
+            candidate = datetime.strptime(
+                f"{date_text} {year}",
+                "%B %d %Y"
+            ).date()
+
+            candidates.append(candidate)
+
+        except ValueError:
+            continue
+
+    # Choose the date closest to today
+    return min(
+        candidates,
+        key=lambda d: abs(d - today)
+    )
+
 # Tap the center of an Android interface element
 def tap_node(node):
     bounds = node.get("bounds", "")
@@ -80,7 +118,11 @@ def find_element(root, label):
 # Navigate to the next calendar date
 def select_next_date():
     root = capture_screen()
+    current_date = parse_schedule_date(
+        get_selected_date(root)
+    )
 
+    expected_date = current_date + timedelta(days=1)
     dates = [
         node for node in root.iter("node")
         if node.get("resource-id", "").endswith(":id/dayDate")
@@ -103,7 +145,7 @@ def select_next_date():
 
                 actual = get_selected_date(capture_screen())
 
-                if not actual.startswith("SUNDAY"):
+                if parse_schedule_date(actual) != expected_date:
                     raise RuntimeError("Week navigation failed.")
 
                 print(f"Confirmed selected date: {actual}")
@@ -119,7 +161,7 @@ def select_next_date():
 
             actual = get_selected_date(capture_screen())
 
-            if actual != target:
+            if parse_schedule_date(actual) != expected_date:
                 raise RuntimeError("Date navigation failed.")
 
             print(f"Confirmed selected date: {actual}")
@@ -231,15 +273,32 @@ def select_today():
 
     root = capture_screen()
 
+    # Check whether today is already selected
+    current_date = parse_schedule_date(
+        get_selected_date(root)
+    )
+
+    if current_date == date.today():
+        print(f"Already on today's date: {current_date}")
+        return
+
+    # Find and tap the today button
     today_button = find_element(
         root, "Jump to today's schedule"
     )
 
     tap_node(today_button)
 
+    # Verify successful navigation
     actual = get_selected_date(capture_screen())
+    actual_date = parse_schedule_date(actual)
 
-    print(f"Selected date: {actual}")
+    if actual_date != date.today():
+        raise RuntimeError(
+            f"Expected today's date, but found {actual_date}"
+        )
+
+    print(f"Confirmed today's date: {actual_date}")
 
 # Extract an entire day's schedule
 def extract_day():
@@ -302,7 +361,7 @@ def extract_day():
 
         if category is not None:
             filtered_classes.append({
-                "date": expected_date,
+                "date": parse_schedule_date(expected_date),
                 "time": start_time,
                 "duration": duration,
                 "name": name,
