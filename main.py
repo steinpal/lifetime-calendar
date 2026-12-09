@@ -38,6 +38,66 @@ def capture_screen():
     xml_data = run_adb("shell", "cat", "/sdcard/window.xml")
     return ET.fromstring(xml_data)
 
+# Identify the currently selected date
+def get_selected_date(root):
+    for node in root.iter("node"):
+        resource_id = node.get("resource-id", "")
+
+        if (
+            resource_id.endswith(":id/dayDate")
+            and node.get("selected") == "true"
+        ):
+            return node.get("content-desc")
+
+    raise RuntimeError("Could not identify selected date.")
+
+# Tap the center of an Android interface element
+def tap_node(node):
+    bounds = node.get("bounds", "")
+    coordinates = re.findall(r"\d+", bounds)
+
+    x1, y1, x2, y2 = map(int, coordinates)
+
+    x = (x1 + x2) // 2
+    y = (y1 + y2) // 2
+
+    print(f"Tapping coordinates: {x}, {y}")
+
+    run_adb("shell", "input", "tap", str(x), str(y))
+    time.sleep(2)
+
+
+# Navigate to the next visible date
+def select_next_date():
+    root = capture_screen()
+
+    dates = [
+        node for node in root.iter("node")
+        if node.get("resource-id", "").endswith(":id/dayDate")
+    ]
+
+    for i, node in enumerate(dates):
+        if node.get("selected") == "true":
+
+            if i + 1 >= len(dates):
+                raise RuntimeError("Next date is outside visible week.")
+
+            next_date = dates[i + 1]
+            target = next_date.get("content-desc")
+
+            print(f"Navigating to: {target}")
+
+            tap_node(next_date)
+
+            actual = get_selected_date(capture_screen())
+
+            if actual != target:
+                raise RuntimeError("Date navigation failed.")
+
+            print(f"Confirmed selected date: {actual}")
+            return
+
+    raise RuntimeError("Could not locate current date.")
 
 # Extract visible classes
 def extract_classes(root):
@@ -88,102 +148,119 @@ def classify_class(name):
 
     return None
 
-# MAIN PROGRAM
-all_classes = set()
-previous_screen = None
-unchanged_count = 0
+# Extract an entire day's schedule
+def extract_day():
+    all_classes = set()
+    previous_screen = None
+    unchanged_count = 0
 
-print("Starting schedule extraction...\n")
+    expected_date = get_selected_date(capture_screen())
 
-for i in range(MAX_SCROLLS + 1):
+    print(f"\nExtracting: {expected_date}")
 
-    root = capture_screen()
-    visible_classes = extract_classes(root)
+    for i in range(MAX_SCROLLS + 1):
 
-    if not visible_classes:
-        raise RuntimeError("No visible classes found.")
+        root = capture_screen()
 
-    previous_total = len(all_classes)
-    all_classes.update(visible_classes)
-    new_classes = len(all_classes) - previous_total
+        # Verify that we are still on the correct date
+        if get_selected_date(root) != expected_date:
+            raise RuntimeError("Unexpected date change.")
 
-    print(
-        f"Capture {i + 1}: "
-        f"{len(visible_classes)} visible, "
-        f"{new_classes} new, "
-        f"{len(all_classes)} total"
-    )
+        visible_classes = extract_classes(root)
 
-    # Detect an unchanged screen
-    if visible_classes == previous_screen:
-        unchanged_count += 1
-    else:
-        unchanged_count = 0
+        if not visible_classes:
+            raise RuntimeError("No visible classes found.")
 
-    if unchanged_count >= 2:
-        print("\nLikely end of schedule reached.")
-        break
+        previous_total = len(all_classes)
+        all_classes.update(visible_classes)
+        new_classes = len(all_classes) - previous_total
 
-    previous_screen = visible_classes
-
-    if i < MAX_SCROLLS:
-        scroll_down()
-
-else:
-    print("\nWARNING: Scroll limit reached. Schedule may be incomplete.")
-
-
-# Sort classes chronologically
-from datetime import datetime
-
-sorted_classes = sorted(
-    all_classes,
-    key=lambda c: (
-        datetime.strptime(c[0], "%I:%M %p"),
-        c[2],
-        c[3]
-    )
-)
-
-
-# Display the complete results
-# Filter classes using our configuration
-filtered_classes = []
-
-for fitness_class in sorted_classes:
-    start_time, duration, name, instructor = fitness_class
-
-    category = classify_class(name)
-
-    if category is not None:
-        filtered_classes.append(
-            (start_time, duration, name, instructor, category)
+        print(
+            f"Capture {i + 1}: "
+            f"{new_classes} new, "
+            f"{len(all_classes)} total"
         )
 
+        if visible_classes == previous_screen:
+            unchanged_count += 1
+        else:
+            unchanged_count = 0
 
-# Display the filtered results
-print(f"\nTotal classes: {len(sorted_classes)}")
-print(f"Matching classes: {len(filtered_classes)}")
-print(f"Excluded classes: {len(sorted_classes) - len(filtered_classes)}")
+        if unchanged_count >= 2:
+            print("Likely end of schedule reached.")
+            break
 
-print("\nYOUR FILTERED SCHEDULE\n")
+        previous_screen = visible_classes
 
-for fitness_class in filtered_classes:
-    start_time, duration, name, instructor, category = fitness_class
+        if i < MAX_SCROLLS:
+            scroll_down()
 
-    print(f"{start_time} | {name}")
-    print(f"  {duration} | {instructor}")
-    print(f"  Category: {category}")
-    print("-" * 40)
+    else:
+        raise RuntimeError("Scroll limit reached.")
 
+    # Filter and sort the collected classes
+    from datetime import datetime
 
-# Display category totals
-print("\nCATEGORY SUMMARY\n")
+    filtered_classes = []
 
-for category in CLASS_FILTERS:
-    count = sum(
-        1 for fitness_class in filtered_classes
-        if fitness_class[4] == category
+    for start_time, duration, name, instructor in all_classes:
+
+        category = classify_class(name)
+
+        if category is not None:
+            filtered_classes.append({
+                "date": expected_date,
+                "time": start_time,
+                "duration": duration,
+                "name": name,
+                "instructor": instructor,
+                "category": category
+            })
+
+    filtered_classes.sort(
+        key=lambda c: datetime.strptime(
+            c["time"], "%I:%M %p"
+        )
     )
 
-    print(f"{category}: {count}")
+    print(f"Total classes: {len(all_classes)}")
+    print(f"Matching classes: {len(filtered_classes)}")
+
+    return filtered_classes
+
+
+# MAIN PROGRAM
+DAYS_TO_COLLECT = 3
+
+schedule = []
+
+for day in range(DAYS_TO_COLLECT):
+
+    print(f"\nDAY {day + 1} OF {DAYS_TO_COLLECT}")
+    print("=" * 40)
+
+    daily_classes = extract_day()
+    schedule.extend(daily_classes)
+
+    if day < DAYS_TO_COLLECT - 1:
+        select_next_date()
+
+
+# Display the combined schedule
+print("\nCOMBINED SCHEDULE")
+print("=" * 40)
+
+current_date = None
+
+for fitness_class in schedule:
+
+    if fitness_class["date"] != current_date:
+        current_date = fitness_class["date"]
+        print(f"\n{current_date}\n")
+
+    print(
+        f'{fitness_class["time"]} | '
+        f'{fitness_class["name"]}'
+    )
+
+print(f"\nTotal matching classes: {len(schedule)}")
