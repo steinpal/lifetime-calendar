@@ -13,3 +13,6 @@ __pycache__/
 .env
 credentials.json
 token.json
+
+logs/
+main-depreciated.txt
