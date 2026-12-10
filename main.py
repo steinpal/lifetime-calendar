@@ -489,8 +489,70 @@ def extract_day():
 
     return filtered_classes
 
+# Ensure Life Time is displaying the class schedule
+def ensure_schedule_screen():
+
+    print("\nChecking current application screen...")
+
+    for attempt in range(10):
+
+        root = capture_screen()
+
+        # State 1: Class schedule already open
+        try:
+            get_selected_date(root)
+            find_element(root, "Filters")
+        except RuntimeError:
+            pass
+        else:
+            print("Schedule screen confirmed.")
+            return
+
+        # State 2: Intermediate schedules menu
+        is_schedule_menu = any(
+            node.get("text") == "Schedules"
+            for node in root.iter("node")
+        )
+
+        if is_schedule_menu:
+            print("Schedules menu detected.")
+            print("Opening Calendar Edina...")
+
+            favorite = find_element(root, "Calendar Edina")
+            tap_node(favorite)
+            time.sleep(3)
+            continue
+
+        # State 3: Bottom navigation available
+        navigation = next(
+            (
+                node for node in root.iter("node")
+                if node.get("resource-id", "").endswith(
+                    ":id/bottom_nav_compose"
+                )
+            ),
+            None
+        )
+
+        if navigation is not None:
+            print("Navigating to schedules menu...")
+
+            schedule_button = find_element(
+                navigation, "Schedule"
+            )
+
+            tap_node(schedule_button)
+            time.sleep(3)
+            continue
+
+        # Allow time for application loading
+        time.sleep(3)
+
+    raise RuntimeError("Unable to open schedule screen.")
 
 # MAIN PROGRAM
+ensure_schedule_screen()
+
 database.initialize_database()
 database.sync_clubs()
 DAYS_TO_COLLECT = 8

@@ -11,6 +11,10 @@ $ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
 
 $python = "$env:LOCALAPPDATA\Programs\Python\Python314\python.exe"
+$adb = "$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe"
+$emulator = "$env:LOCALAPPDATA\Android\Sdk\emulator\emulator.exe"
+$avdName = "Pixel_8"
+$bootTimeout = 300
 
 # Create a directory for execution logs
 $logDirectory = Join-Path $PSScriptRoot "logs"
@@ -37,12 +41,99 @@ function Invoke-Step {
         throw "$Name failed with exit code $LASTEXITCODE"
     }
 }
+function Initialize-Emulator {
 
+    Write-Host "Checking Android emulator..."
+
+    # Check whether our target emulator is running
+    $devices = & $adb devices
+
+    $device = $null
+
+    foreach ($line in $devices) {
+
+        if ($line -match '^(emulator-\d+)\s+device$') {
+
+            $serial = $Matches[1]
+            $name = & $adb -s $serial emu avd name
+
+            if ($name -contains $avdName) {
+                $device = $serial
+                break
+            }
+        }
+    }
+
+    # Start emulator if necessary
+    if ($null -eq $device) {
+
+        Write-Host "Starting $avdName emulator..."
+
+        Start-Process -FilePath $emulator `
+            -ArgumentList "-avd $avdName"
+
+    } else {
+        Write-Host "$avdName is already running."
+    }
+
+    # Wait for Android to become operational
+    $timer = [System.Diagnostics.Stopwatch]::StartNew()
+
+    while ($timer.Elapsed.TotalSeconds -lt $bootTimeout) {
+
+        $devices = & $adb devices
+
+        foreach ($line in $devices) {
+
+            if ($line -match '^(emulator-\d+)\s+device$') {
+
+                $serial = $Matches[1]
+                $name = & $adb -s $serial emu avd name
+
+                if ($name -contains $avdName) {
+
+                    $bootStatus = & $adb -s $serial shell getprop sys.boot_completed
+
+                    if ($bootStatus -eq "1") {
+
+                        $env:ANDROID_SERIAL = $serial
+
+                        Write-Host "Android boot confirmed."
+                        Write-Host "Startup time: $([math]::Round($timer.Elapsed.TotalSeconds, 1)) seconds"
+
+                        return
+                    }
+                }
+            }
+        }
+
+        Write-Host "Waiting for Android..."
+        Start-Sleep -Seconds 5
+    }
+
+    throw "Android emulator failed to become ready within $bootTimeout seconds."
+}
+
+function Initialize-LifeTime {
+
+    Write-Host "Launching Life Time..."
+
+    & $adb shell monkey `
+        -p com.lifetimefitness.interests.fitness `
+        -c android.intent.category.LAUNCHER 1
+
+    if ($LASTEXITCODE -ne 0) {
+        throw "Life Time launch failed."
+    }
+
+    Start-Sleep -Seconds 15
+}
 Start-Transcript -Path $logFile
 
 try {
     Write-Host "CalendarOS v1.0 starting"
-
+    Initialize-Emulator
+    Initialize-LifeTime
     # Step 1: Extract class schedules
     Invoke-Step "Schedule extraction" {
         & $python main.py
