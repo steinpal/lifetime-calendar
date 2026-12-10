@@ -6,6 +6,7 @@ import re
 import time
 import json
 from datetime import datetime, date, timedelta
+import database
 
 # CONFIGURATION
 adb = Path.home() / "AppData/Local/Android/Sdk/platform-tools/adb.exe"
@@ -20,6 +21,21 @@ MAX_SCROLLS = config["max_scrolls"]
 SCROLL_DELAY = config["scroll_delay"]
 CLASS_FILTERS = config["class_filters"]
 
+# Performance instrumentation
+metrics = {
+    "screen_captures": 0,
+    "scroll_count": 0,
+    "capture_retries": 0,
+    "recovery_count": 0,
+    "total_classes": 0,
+    "matching_classes": 0
+}
+
+
+def reset_metrics():
+    """Reset performance counters for a new extraction."""
+    for key in metrics:
+        metrics[key] = 0
 
 # Execute an ADB command
 def run_adb(*args):
@@ -51,10 +67,13 @@ def capture_screen():
                 "shell", "cat", "/sdcard/window.xml"
             )
 
-            return ET.fromstring(xml_data)
+            root = ET.fromstring(xml_data)
+            metrics["screen_captures"] += 1
+            return root
 
         except (subprocess.CalledProcessError, ET.ParseError) as error:
-
+            if attempt < max_attempts - 1:
+                metrics["capture_retries"] += 1
             print(
                 f"WARNING: Screen capture failed "
                 f"({attempt + 1}/{max_attempts})"
@@ -231,10 +250,11 @@ def extract_classes(root):
 def scroll_down():
     run_adb(
         "shell", "input", "swipe",
-        "540", "1850",
-        "540", "1100",
-        "600"
+        "540", "1850", "540", "1100", "800"
     )
+
+    metrics["scroll_count"] += 1
+
     time.sleep(SCROLL_DELAY)
 
 # Identify the category of a fitness class
@@ -356,7 +376,7 @@ def capture_schedule(expected_date):
 
         print("WARNING: Accidentally opened class details.")
         print("Attempting recovery...")
-
+        metrics["recovery_count"] += 1
         run_adb("shell", "input", "keyevent", "4")
 
         time.sleep(3)
@@ -441,7 +461,8 @@ def extract_day():
             c["time"], "%I:%M %p"
         )
     )
-
+    metrics["total_classes"] = len(all_classes)
+    metrics["matching_classes"] = len(filtered_classes)
     print(f"Total classes: {len(all_classes)}")
     print(f"Matching classes: {len(filtered_classes)}")
 
@@ -449,7 +470,8 @@ def extract_day():
 
 
 # MAIN PROGRAM
-
+database.initialize_database()
+database.sync_clubs()
 DAYS_TO_COLLECT = 1
 
 all_schedules = {}
@@ -474,8 +496,91 @@ for club in config["clubs"]:
 
         print(f"\nDAY {day + 1} OF {DAYS_TO_COLLECT}")
 
-        daily_classes = extract_day()
+        reset_metrics()
+
+        target_date = parse_schedule_date(
+            get_selected_date(capture_screen())
+        ).isoformat()
+
+        reset_metrics()
+
+        settings = {
+            "max_scrolls": MAX_SCROLLS,
+            "scroll_delay": SCROLL_DELAY,
+            "swipe_duration_ms": 800,
+            "swipe_distance_px": 750,
+            "class_filters": CLASS_FILTERS
+        }
+
+        run_id = database.start_extraction_run(
+            club_name,
+            target_date,
+            settings
+        )
+
+        start_time = time.perf_counter()
+
+        try:
+            daily_classes = extract_day()
+
+        except Exception as error:
+            database.finish_extraction_run(
+                run_id,
+                "FAILED",
+                time.perf_counter() - start_time,
+                metrics,
+                str(error)
+            )
+            raise
+
+        extraction_runtime = time.perf_counter() - start_time
+
         schedule.extend(daily_classes)
+        database.finish_extraction_run(
+            run_id,
+            "SUCCESS",
+            extraction_runtime,
+            metrics
+        )
+
+        print("\nPERFORMANCE SUMMARY")
+        print(f"Run ID: {run_id}")
+        print(f"Runtime: {extraction_runtime:.2f} seconds")
+        print(f'Screen captures: {metrics["screen_captures"]}')
+        print(f'Scrolls: {metrics["scroll_count"]}')
+        print(f'Capture retries: {metrics["capture_retries"]}')
+        print(f'Recoveries: {metrics["recovery_count"]}')
+        print(f'Total classes: {metrics["total_classes"]}')
+        print(f'Matching classes: {metrics["matching_classes"]}')
+        print("\nSynchronizing classes with database...")
+
+        for fitness_class in daily_classes:
+
+            db_class = {
+                "date": fitness_class["date"].isoformat(),
+                "time": datetime.strptime(
+                    fitness_class["time"], "%I:%M %p"
+                ).strftime("%H:%M"),
+                "duration_minutes": int(
+                    re.search(
+                        r"(\d+)\s*min",
+                        fitness_class["duration"]
+                    ).group(1)
+                ),
+                "name": fitness_class["name"],
+                "category": fitness_class["category"],
+                "instructor": fitness_class["instructor"].split(" • ")[0],
+                "reservation_status": "UNKNOWN"
+            }
+
+            class_id = database.sync_class(
+                club_name,
+                db_class
+            )
+
+            print(f'Database class ID {class_id}: {db_class["name"]}')
+
+        print(f"Synchronized {len(daily_classes)} classes.")
 
         if day < DAYS_TO_COLLECT - 1:
             select_next_date()
@@ -503,5 +608,6 @@ for club_name, schedule in all_schedules.items():
 
         print(
             f'{fitness_class["time"]} | '
+            f'{fitness_class["duration"]} | '
             f'{fitness_class["name"]}'
         )

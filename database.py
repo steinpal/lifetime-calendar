@@ -615,6 +615,87 @@ def reconcile_missing_classes(
     finally:
         conn.close()
 
+def start_extraction_run(club_name, target_date, settings):
+    """Create a record for a new extraction run."""
+
+    conn = get_connection()
+
+    try:
+        with conn:
+            club = conn.execute("""
+                SELECT club_id
+                FROM clubs
+                WHERE name = ?
+            """, (club_name,)).fetchone()
+
+            if club is None:
+                raise ValueError(f"Unknown club: {club_name}")
+
+            cursor = conn.execute("""
+                INSERT INTO extraction_runs (
+                    club_id,
+                    target_date,
+                    started_at,
+                    status,
+                    settings_snapshot
+                )
+                VALUES (?, ?, ?, ?, ?)
+            """, (
+                club["club_id"],
+                target_date,
+                utc_now(),
+                "RUNNING",
+                json.dumps(settings)
+            ))
+
+            return cursor.lastrowid
+
+    finally:
+        conn.close()
+
+def finish_extraction_run(
+    run_id,
+    status,
+    runtime_seconds,
+    metrics,
+    error_message=None
+):
+    """Finalize an extraction run with performance metrics."""
+
+    conn = get_connection()
+
+    try:
+        with conn:
+            conn.execute("""
+                UPDATE extraction_runs
+                SET finished_at = ?,
+                    status = ?,
+                    runtime_seconds = ?,
+                    screen_captures = ?,
+                    scroll_count = ?,
+                    capture_retries = ?,
+                    recovery_count = ?,
+                    total_classes = ?,
+                    matching_classes = ?,
+                    error_message = ?
+                WHERE run_id = ?
+            """, (
+                utc_now(),
+                status,
+                round(runtime_seconds, 3),
+                metrics["screen_captures"],
+                metrics["scroll_count"],
+                metrics["capture_retries"],
+                metrics["recovery_count"],
+                metrics["total_classes"],
+                metrics["matching_classes"],
+                error_message,
+                run_id
+            ))
+
+    finally:
+        conn.close()
+
 if __name__ == "__main__":
     initialize_database()
     sync_clubs()
