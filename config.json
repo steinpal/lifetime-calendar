@@ -44,5 +44,5 @@
     "show_as": "free",
     "reminders": false,
     "max_scrolls": 40,
-    "scroll_delay": 1.5
+    "scroll_delay": 0.3
 }

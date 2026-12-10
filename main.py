@@ -188,7 +188,7 @@ def select_next_date():
 
                 run_adb(
                     "shell", "input", "swipe",
-                    "950", "520", "130", "520", "600"
+                    "950", "272", "130", "272", "600"
                 )
 
                 time.sleep(3)
@@ -250,7 +250,7 @@ def extract_classes(root):
 def scroll_down():
     run_adb(
         "shell", "input", "swipe",
-        "540", "1850", "540", "1100", "800"
+        "540", "1850", "540", "825", "600"
     )
 
     metrics["scroll_count"] += 1
@@ -472,7 +472,7 @@ def extract_day():
 # MAIN PROGRAM
 database.initialize_database()
 database.sync_clubs()
-DAYS_TO_COLLECT = 1
+DAYS_TO_COLLECT = 8
 
 all_schedules = {}
 
@@ -507,8 +507,11 @@ for club in config["clubs"]:
         settings = {
             "max_scrolls": MAX_SCROLLS,
             "scroll_delay": SCROLL_DELAY,
-            "swipe_duration_ms": 800,
-            "swipe_distance_px": 750,
+            "swipe_duration_ms": 600,
+            "swipe_distance_px": 1025,
+            "display_density": 140,
+            "font_scale": 1.0,
+            "display_resolution": "1080x2400",
             "class_filters": CLASS_FILTERS
         }
 
