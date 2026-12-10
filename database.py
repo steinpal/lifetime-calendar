@@ -55,7 +55,7 @@ def initialize_database():
                         DEFAULT 'UNKNOWN'
                         CHECK (reservation_status IN (
                             'AVAILABLE',
-                            'WAITLIST',
+                            'NO_WAITLIST',
                             'NOT_OPEN',
                             'UNKNOWN'
                         )),
@@ -94,7 +94,7 @@ def initialize_database():
                     reservation_status TEXT NOT NULL
                         CHECK (reservation_status IN (
                             'AVAILABLE',
-                            'WAITLIST',
+                            'NO_WAITLIST',
                             'NOT_OPEN',
                             'UNKNOWN'
                         )),

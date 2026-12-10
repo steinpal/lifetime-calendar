@@ -220,6 +220,7 @@ def select_next_date():
     raise RuntimeError("Could not locate current date.")
 
 
+
 # Extract visible classes
 def extract_classes(root):
     classes = []
@@ -234,17 +235,27 @@ def extract_classes(root):
         if len(texts) >= 4 and re.fullmatch(
             r"\d{1,2}:\d{2} [AP]M", texts[0]
         ):
+            # Check for a waitlist badge within the class card
+            has_waitlist = any(
+                child.get("content-desc", "").upper() == "WAITLIST"
+                for child in node.iter("node")
+            )
+
+            reservation_status = (
+                "WAITLIST" if has_waitlist else "NO_WAITLIST"
+            )
+
             fitness_class = (
                 texts[0],
                 texts[1],
                 texts[2],
-                texts[3]
+                texts[3],
+                reservation_status
             )
 
             classes.append(fitness_class)
 
     return classes
-
 
 # Scroll down the schedule
 def scroll_down():
@@ -305,7 +316,7 @@ def verify_club(expected_club):
 
         if classes and all(
             instructor.endswith(" • " + expected_club)
-            for _, _, _, instructor in classes
+            for _, _, _, instructor, _ in classes
         ):
             print(f"Confirmed club: {expected_club}")
             return
@@ -393,7 +404,7 @@ def capture_schedule(expected_date):
 
 # Extract an entire day's schedule
 def extract_day():
-    all_classes = set()
+    all_classes = {}
     previous_screen = None
     unchanged_count = 0
 
@@ -411,14 +422,21 @@ def extract_day():
             raise RuntimeError("No visible classes found.")
 
         previous_total = len(all_classes)
-        all_classes.update(visible_classes)
-        new_classes = len(all_classes) - previous_total
+        # Store the latest reservation status for each class
+        for fitness_class in visible_classes:
+            class_identity = fitness_class[:4]
+            reservation_status = fitness_class[4]
+            all_classes[class_identity] = reservation_status
+            new_classes = len(all_classes) - previous_total
 
         print(
-            f"Capture {i + 1}: "
-            f"{new_classes} new, "
-            f"{len(all_classes)} total"
+            f"Capture {i + 1:>2}: "
+            f"{new_classes:>2} new | "
+            f"{len(all_classes):>2} total | "
+            f"{visible_classes[0][0]:>8} to "
+            f"{visible_classes[-1][0]:>8}"
         )
+
 
         if visible_classes == previous_screen:
             unchanged_count += 1
@@ -442,7 +460,9 @@ def extract_day():
 
     filtered_classes = []
 
-    for start_time, duration, name, instructor in all_classes:
+    for (
+        start_time, duration, name, instructor
+        ), reservation_status in all_classes.items():
 
         category = classify_class(name)
 
@@ -453,7 +473,8 @@ def extract_day():
                 "duration": duration,
                 "name": name,
                 "instructor": instructor,
-                "category": category
+                "category": category,
+                "reservation_status": reservation_status
             })
 
     filtered_classes.sort(
@@ -547,15 +568,16 @@ for club in config["clubs"]:
         )
 
         print("\nPERFORMANCE SUMMARY")
-        print(f"Run ID: {run_id}")
-        print(f"Runtime: {extraction_runtime:.2f} seconds")
+        print("-" * 50)
+        print(f'Run ID:          {run_id}')
+        print(f'Runtime:         {extraction_runtime:.2f} seconds')
         print(f'Screen captures: {metrics["screen_captures"]}')
-        print(f'Scrolls: {metrics["scroll_count"]}')
+        print(f'Scrolls:         {metrics["scroll_count"]}')
         print(f'Capture retries: {metrics["capture_retries"]}')
-        print(f'Recoveries: {metrics["recovery_count"]}')
-        print(f'Total classes: {metrics["total_classes"]}')
-        print(f'Matching classes: {metrics["matching_classes"]}')
-        print("\nSynchronizing classes with database...")
+        print(f'Recoveries:      {metrics["recovery_count"]}')
+        print(f'Total classes:   {metrics["total_classes"]}')
+        print(f'Matching classes:{metrics["matching_classes"]:>3}')
+        print("-" * 50)
 
         for fitness_class in daily_classes:
 
@@ -573,7 +595,7 @@ for club in config["clubs"]:
                 "name": fitness_class["name"],
                 "category": fitness_class["category"],
                 "instructor": fitness_class["instructor"].split(" • ")[0],
-                "reservation_status": "UNKNOWN"
+                "reservation_status": fitness_class["reservation_status"]
             }
 
             class_id = database.sync_class(
@@ -581,7 +603,6 @@ for club in config["clubs"]:
                 db_class
             )
 
-            print(f'Database class ID {class_id}: {db_class["name"]}')
 
         print(f"Synchronized {len(daily_classes)} classes.")
 
@@ -609,8 +630,15 @@ for club_name, schedule in all_schedules.items():
             current_date = fitness_class["date"]
             print(f"\n{current_date}")
 
+        waitlist_flag = (
+            "[WAITLIST]"
+            if fitness_class["reservation_status"] == "WAITLIST"
+            else ""
+        )
+
         print(
-            f'{fitness_class["time"]} | '
-            f'{fitness_class["duration"]} | '
-            f'{fitness_class["name"]}'
+            f'{fitness_class["time"]:>8} | '
+            f'{fitness_class["duration"]:>6} | '
+            f'{fitness_class["name"]:<45} '
+            f'{waitlist_flag}'
         )
