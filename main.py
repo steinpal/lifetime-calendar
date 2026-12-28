@@ -513,14 +513,19 @@ def ensure_schedule_screen():
             node.get("text") == "Schedules"
             for node in root.iter("node")
         )
-
         if is_schedule_menu:
             print("Schedules menu detected.")
-            print("Opening Calendar Edina...")
 
-            favorite = find_element(root, "Calendar Edina")
+            try:
+                favorite = find_element(root, "Calendar Edina")
+            except RuntimeError:
+                print("Waiting for favorites to load...")
+                time.sleep(5)
+                continue
+
+            print("Opening Calendar Edina...")
             tap_node(favorite)
-            time.sleep(3)
+            time.sleep(5)
             continue
 
         # State 3: Bottom navigation available

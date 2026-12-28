@@ -126,7 +126,7 @@ function Initialize-LifeTime {
         throw "Life Time launch failed."
     }
 
-    Start-Sleep -Seconds 15
+    Start-Sleep -Seconds 30
 }
 Start-Transcript -Path $logFile
 
